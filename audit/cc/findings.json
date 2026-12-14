@@ -1,0 +1,128 @@
+{
+  "repository": "Silver-cybersec/ARTEX-CC",
+  "baseline_sha": "e351713b2b40560f670dcda3d5e640f2283a1f79",
+  "baseline_time_hkt": "2026-12-12 11:50:09 香港时间（UTC+8）",
+  "query_time_hkt": "2026-12-14 23:11–23:20 香港时间（UTC+8）",
+  "findings": [
+    {
+      "id": "CC-01",
+      "级别": "中",
+      "类别": "鉴权",
+      "路径": "cmd/artex-cc/main.go",
+      "行号": 251,
+      "commit_sha": "e351713b2b40560f670dcda3d5e640f2283a1f79",
+      "证据链接": "https://github.com/Silver-cybersec/ARTEX-CC/blob/e351713b2b40560f670dcda3d5e640f2283a1f79/cmd/artex-cc/main.go#L251",
+      "确认状态": "已确认",
+      "描述": "仓库 Silver-cybersec/ARTEX-CC，基准 e351713b2b40560f670dcda3d5e640f2283a1f79。webAuthReason（251–266 行）只在显式 --auth、非回环监听、allowed host，或执行器/聊天 shell 启用时要求 Web 口令。非 root 且 ARTEX_CHAT_SHELL 为默认 auto 时，api/chat_shell.go 99–102 行关闭 shell，502 行因此不把回环 --web 当成必须登录。api/auth.go 193–195 行在 authRequired 为假时放行全部 REST，其中含凭据接口。未加 --web 时，mcpListenToken（307–321 行）允许字面回环在没有 bearer 的情况下提供全部 MCP 工具；非 root 时 evidenceExecConfig（1489–1497 行）不降权，capture_command_output 以服务进程用户执行（tools/evidence_tools.go 403–418 行）。Docker 入口监听 :9400（docker-entrypoint.sh 60–64 行）因非回环会强制 Web 口令，且 --web 会生成 MCP token。本条未做动态验证。",
+      "建议": "多人主机上即使只监听回环，也同时启用 --auth 与 ARTEX_MCP_TOKEN。非 root 的 capture_command_output 不要以服务账户运行。"
+    },
+    {
+      "id": "CC-02",
+      "级别": "中",
+      "类别": "敏感数据",
+      "路径": "cmd/artex-cc/main.go",
+      "行号": 578,
+      "commit_sha": "e351713b2b40560f670dcda3d5e640f2283a1f79",
+      "证据链接": "https://github.com/Silver-cybersec/ARTEX-CC/blob/e351713b2b40560f670dcda3d5e640f2283a1f79/cmd/artex-cc/main.go#L578",
+      "确认状态": "已确认",
+      "描述": "仓库 Silver-cybersec/ARTEX-CC，基准 e351713b2b40560f670dcda3d5e640f2283a1f79。未设置 ARTEX_CREDENTIAL_KEY 时，578 行记录凭据将明文存储。store/crypto.go 66–71 行对没有 enc: 前缀的值按明文返回。docker-compose.yml 65 行把该变量默认成空。store/credentials.go 16–21 行的 Credential.Password 带 json:\"password\"；list_task_credentials（tools/credential_tools.go 64–72 行）把列表交回调用方。main.go 631 行把 ARTEX_MCP_MASK_CREDENTIALS 的默认值设为 false，因此 MCP 结果默认包含口令字段。目标流量正文写入数据目录（traffic/archive.go 140 行模式 0600），Anthropic 流会掩码头，目标流不掩码。本条未做动态验证。",
+      "建议": "部署时设置 32 字节 ARTEX_CREDENTIAL_KEY。需要把口令留在操作者侧时再打开 ARTEX_MCP_MASK_CREDENTIALS，并限制数据目录与数据库备份的读取者。"
+    },
+    {
+      "id": "CC-03",
+      "级别": "中",
+      "类别": "代理约束与提示注入面",
+      "路径": "store/scope.go",
+      "行号": 566,
+      "commit_sha": "e351713b2b40560f670dcda3d5e640f2283a1f79",
+      "证据链接": "https://github.com/Silver-cybersec/ARTEX-CC/blob/e351713b2b40560f670dcda3d5e640f2283a1f79/store/scope.go#L566",
+      "确认状态": "已确认",
+      "描述": "仓库 Silver-cybersec/ARTEX-CC，基准 e351713b2b40560f670dcda3d5e640f2283a1f79。静态数据流：enrich/enrich.go 235–239 行把目标 HTML title 写入 fact，随后经 graph_overview、traffic_get、capture_command_output 等工具回到模型。store/scope.go 564–568 行写明没有主机规则时每个主机都算在范围内；cmd/artex-cc/proxy_scope_test.go 219 行期望空 scope 为 InScope=true 且 Open=true。traffic/scope.go 36–40 行把空的 ARTEX_EGRESS_POLICY 解成 alert，范围内请求不产生 scope.out。api/intercept.go 105–111 行的种子规则对 mcp__artex__* 为 allow，dismiss_finding 为 deny，高风险 shell 为 ask；这些规则只由 Web 聊天的 PreToolUse 钩子执行（api/intercept_enforce.go 1179–1186 行），直接 stdio/HTTP MCP 不经过该钩子。非 Docker 的 ARTEX_EXEC_EGRESS 默认关闭（cmd/artex-cc/egress_test.go 277 行空字符串为 false）。1699 行的日志写明范围门只读命令文本里点名的目标，目标提供的载荷仍可连到服务进程能到达的地址。ARTEX_AGENT_SCOPE_AUTO_APPROVE 默认跟随参与配置，compose 里为空。本条未做动态验证，未构造注入样本。",
+      "建议": "先写入并批准 scope，再把 ARTEX_EGRESS_POLICY 设为 block。需要出站防火墙时用 root 与 ARTEX_EXEC_EGRESS=scope。保持范围加宽为人工批准。把工具返回的目标字节当作不可信数据。stdio 上的 Claude Code Bash 不在这套 Intercept 内，需由操作者单独约束。"
+    },
+    {
+      "id": "CC-04",
+      "级别": "中",
+      "类别": "导出",
+      "路径": "web/src/lib/export.ts",
+      "行号": 13,
+      "commit_sha": "e351713b2b40560f670dcda3d5e640f2283a1f79",
+      "证据链接": "https://github.com/Silver-cybersec/ARTEX-CC/blob/e351713b2b40560f670dcda3d5e640f2283a1f79/web/src/lib/export.ts#L13",
+      "确认状态": "已确认",
+      "描述": "仓库 Silver-cybersec/ARTEX-CC，基准 e351713b2b40560f670dcda3d5e640f2283a1f79。exportCSV（13–26 行）、exportTrafficCSV（34–47 行）和 exportAssetCSV（50–58 行）只把引号加倍，没有在单元格以 =、+、-、@ 开头时加前缀。同类拼接还有 web/src/pages/Activity.tsx 16–28 行、web/src/pages/Coverage.tsx 310–316 行、web/src/pages/Credentials.tsx 11–14 行（凭据 CSV 不含 password 列，仍含 username 与 note）。finding summary、流量 URL、资产标签和 HTML title 都可以来自目标。上游 main 的 458b93534b9043fd81a4e16aef7848e06503b2fb 标题含 CSV 公式中和，该提交在本基准之后，未审计，不作为本条已修复。本条未做动态验证。",
+      "建议": "所有 CSV 导出在写入单元格前中和公式前缀。"
+    },
+    {
+      "id": "CC-05",
+      "级别": "中",
+      "类别": "容器与宿主",
+      "路径": "docker-compose.yml",
+      "行号": 105,
+      "commit_sha": "e351713b2b40560f670dcda3d5e640f2283a1f79",
+      "证据链接": "https://github.com/Silver-cybersec/ARTEX-CC/blob/e351713b2b40560f670dcda3d5e640f2283a1f79/docker-compose.yml#L105",
+      "确认状态": "已确认",
+      "描述": "仓库 Silver-cybersec/ARTEX-CC，基准 e351713b2b40560f670dcda3d5e640f2283a1f79。Dockerfile 运行阶段从第 30 行 alpine:3.21 到第 132 行 ENTRYPOINT，没有 USER 指令，容器主进程为 root。docker-compose.yml 97–98 行给整个 artex 服务 NET_ADMIN；103–104 行加入 host.docker.internal:host-gateway；105–108 行把宿主机 ${HOME}/.claude 读写挂到容器 /root/.claude。99–101 行只把 9400 和 8788 发布到 127.0.0.1。入口在容器内监听 :9400 与 0.0.0.0:8788（docker-entrypoint.sh 60–64 行），Web 因非回环强制口令，代理要求 ARTEX_PROXY_AUTH（入口 52–57 行会生成口令）。聊天命令在 root 上会降权，主进程仍是 root，并能写宿主 Claude 目录。未证明容器逃逸，未做动态验证。",
+      "建议": "把 Claude 状态目录改成只读或独立卷。不要让解析不可信流量的主进程同时持有 root 与 NET_ADMIN。宿主端口保持只绑定回环；若用 docker run -p 发布，先完成设密。"
+    },
+    {
+      "id": "CC-06",
+      "级别": "中",
+      "类别": "命令执行",
+      "路径": "cmd/artex-cc/main.go",
+      "行号": 492,
+      "commit_sha": "e351713b2b40560f670dcda3d5e640f2283a1f79",
+      "证据链接": "https://github.com/Silver-cybersec/ARTEX-CC/blob/e351713b2b40560f670dcda3d5e640f2283a1f79/cmd/artex-cc/main.go#L492",
+      "确认状态": "已确认",
+      "描述": "仓库 Silver-cybersec/ARTEX-CC，基准 e351713b2b40560f670dcda3d5e640f2283a1f79。api/chat_shell.go 103–106 行在 ARTEX_CHAT_SHELL=on 且不是 Linux root 时仍启用 Bash，并以服务进程用户执行，返回值写明命令能读取数据目录和各会话身份令牌。cmd/artex-cc/main.go 492 行用空标识符丢掉这段警告，仓库内没有第二处记录它。默认 auto 在非 root 时关闭 shell，所以这不是开箱路径。一旦打开，Web 会因 shell 启用而要求口令，但命令权限仍是服务用户。本条未做动态验证。",
+      "建议": "非 root 时拒绝 ARTEX_CHAT_SHELL=on，或至少把 ResolveShell 的警告写进日志并以非零状态退出。"
+    },
+    {
+      "id": "CC-07",
+      "级别": "低",
+      "类别": "插件执行",
+      "路径": "plugin/discovery.go",
+      "行号": 66,
+      "commit_sha": "e351713b2b40560f670dcda3d5e640f2283a1f79",
+      "证据链接": "https://github.com/Silver-cybersec/ARTEX-CC/blob/e351713b2b40560f670dcda3d5e640f2283a1f79/plugin/discovery.go#L66",
+      "确认状态": "已确认",
+      "描述": "仓库 Silver-cybersec/ARTEX-CC，基准 e351713b2b40560f670dcda3d5e640f2283a1f79。启动时对插件目录里每个可执行文件运行 --manifest（plugin/discovery.go 62–71 行），之后按清单执行插件。默认目录是 ~/.artex/plugins（cmd/artex-cc/main.go 793–795 行）。未见签名、哈希或发布者校验。能写该目录的人可以让服务进程执行其程序。本条未做动态验证。",
+      "建议": "插件目录仅属主可写，并对插件做签名或固定哈希后再执行。"
+    },
+    {
+      "id": "CC-08",
+      "级别": "低",
+      "类别": "首次设密",
+      "路径": "api/auth.go",
+      "行号": 311,
+      "commit_sha": "e351713b2b40560f670dcda3d5e640f2283a1f79",
+      "证据链接": "https://github.com/Silver-cybersec/ARTEX-CC/blob/e351713b2b40560f670dcda3d5e640f2283a1f79/api/auth.go#L311",
+      "确认状态": "已确认",
+      "描述": "仓库 Silver-cybersec/ARTEX-CC，基准 e351713b2b40560f670dcda3d5e640f2283a1f79。当前树没有固定的 Web 或数据库默认口令。api/auth.go 311–319 行在需要登录且尚未设密时生成 16 字节随机 setup token，口令设置前重启仍有效，并在启动横幅写到 stderr。docker/postgres-entrypoint.sh 17–18 行在未提供 POSTGRES_PASSWORD 时生成 32 字符口令。docker-entrypoint.sh 12–22 行只把一种历史默认口令当作应移除的旧值发出警告，本报告不抄录该口令。设密前，能读容器日志或 stderr 的人可以调用 POST /api/auth/init（api/auth.go 268–270 行要求口令至少 8 字符）。本条未做动态验证。",
+      "建议": "在收集日志的环境里，于首次启动后立刻设密，并避免长期保留含 setup token 的日志。"
+    },
+    {
+      "id": "CC-09",
+      "级别": "低",
+      "类别": "供应链",
+      "路径": "Dockerfile",
+      "行号": 30,
+      "commit_sha": "e351713b2b40560f670dcda3d5e640f2283a1f79",
+      "证据链接": "https://github.com/Silver-cybersec/ARTEX-CC/blob/e351713b2b40560f670dcda3d5e640f2283a1f79/Dockerfile#L30",
+      "确认状态": "已确认",
+      "描述": "仓库 Silver-cybersec/ARTEX-CC，基准 e351713b2b40560f670dcda3d5e640f2283a1f79。运行镜像是 alpine:3.21（30 行），构建阶段是 node:22-alpine（7 行）和 golang:1.26-alpine（15 行），compose 的数据库是 postgres:16-alpine（docker-compose.yml 5 行），均无 digest。Dockerfile 83 行 gem install evil-winrm 没有版本和校验和。nuclei 3.11.1 与 ffuf 2.1.0 的 linux amd64/arm64 摘要与 2026-12-14 23:20 香港时间拉取的上游 checksums 文件一致，但本单未下载压缩包。发布工作流把 goreleaser 版本写成 \"~> v2\"（.github/workflows/release.yml 23–25 行），.goreleaser.yaml 42–44 行只生成 sha256 checksums，90–92 行的 cask 在 macOS 上去掉 quarantine，未见 cosign 或 gpg。未拉取镜像层，不能把镜像称为已确认安全。",
+      "建议": "基础镜像改为 digest。evil-winrm 钉版本和校验和。goreleaser 钉确切版本，并为发布产物增加签名。"
+    },
+    {
+      "id": "CC-10",
+      "级别": "低",
+      "类别": "多实例信任",
+      "路径": "cmd/artex-cc/main.go",
+      "行号": 609,
+      "commit_sha": "e351713b2b40560f670dcda3d5e640f2283a1f79",
+      "证据链接": "https://github.com/Silver-cybersec/ARTEX-CC/blob/e351713b2b40560f670dcda3d5e640f2283a1f79/cmd/artex-cc/main.go#L609",
+      "确认状态": "已确认",
+      "描述": "仓库 Silver-cybersec/ARTEX-CC，基准 e351713b2b40560f670dcda3d5e640f2283a1f79。X-Artex-Identity 只在 --require-identity 或对应环境变量打开时强制（609–611 行）。身份令牌是数据目录 identity.key 上的 HMAC（identity/identity.go 1–4 行）。意图独占默认 30 分钟（tools/claim.go 19–27 行），到期后其他会话可以接管。实例间变更走 PostgreSQL。docker-compose.yml 51 行的默认 DSN 使用 sslmode=disable。共享该数据库的客户端与共享 MCP 的客户端处于同一信任域。本条未做动态验证。",
+      "建议": "多个操作者共用一套库时打开 --require-identity，并为数据库连接启用 TLS。"
+    }
+  ]
+}
